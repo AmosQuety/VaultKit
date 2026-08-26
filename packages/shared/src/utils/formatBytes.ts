@@ -1,4 +1,8 @@
 export function formatBytes(bytes: number, decimals: number = 2): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    throw new RangeError(`formatBytes expects a finite, non-negative number, received ${bytes}`);
+  }
+
   if (bytes === 0) return '0 Bytes';
 
   const k = 1024;
