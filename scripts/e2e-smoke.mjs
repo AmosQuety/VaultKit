@@ -2,7 +2,8 @@
 // Walks the Phase 1 checklist over real HTTP, Postgres, Redis and BullMQ workers.
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
-import sharp from '../services/workers/node_modules/sharp/lib/index.js';
+import { createRequire } from 'node:module';
+const sharp = createRequire(new URL('../services/workers/package.json', import.meta.url))('sharp');
 
 const API = process.env.API ?? 'http://localhost:3001/api/v1';
 const AUTHHUB = process.env.AUTHHUB ?? 'http://localhost:4010';

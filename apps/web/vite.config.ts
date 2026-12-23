@@ -6,7 +6,9 @@ import path from 'node:path';
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@vaultkit/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts') }
+    alias: { '@vaultkit/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts') },
+    // One React for the whole repo (the mobile app's Expo SDK pins 18.2).
+    dedupe: ['react', 'react-dom']
   },
   server: {
     port: 5173,

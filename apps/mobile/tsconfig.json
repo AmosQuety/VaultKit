@@ -1,12 +1,24 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "baseUrl": ".",
-    "types": ["node", "react", "react-native"]
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@vaultkit/shared": [
+        "../../packages/shared/src/index.ts"
+      ]
+    }
   },
   "include": [
-     "src",
-     "app.tsx",
-     "App.tsx"
+    "App.tsx",
+    "index.ts",
+    "src/**/*.ts",
+    "src/**/*.tsx"
+  ],
+  "exclude": [
+    "**/*.test.ts",
+    "node_modules",
+    "dist-web"
   ]
 }
