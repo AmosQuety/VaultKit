@@ -1,4 +1,6 @@
 # VaultKit — Environment Variables Reference
+
+> The current list of settings, with defaults, is in `.env.example` at the repo root. This page explains the older plan.
 > Copy this to .env.local and fill in real values before running anything.
 > Never commit real values to git.
 

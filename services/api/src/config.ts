@@ -2,6 +2,9 @@ import path from 'path';
 import dotenv from 'dotenv';
 
 /** Loads the single root `.env` (README: "Use the root .env file for local development"). */
+/** services/api/src (or dist) -> repo root. */
+const REPO_ROOT = path.resolve(__dirname, '../../..');
+
 export function loadEnvFile() {
   const candidates = [path.resolve(process.cwd(), '.env'), path.resolve(process.cwd(), '../../.env'), path.resolve(__dirname, '../../../.env')];
   for (const file of candidates) dotenv.config({ path: file });
@@ -82,7 +85,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiBaseUrl,
     webAppUrl,
     corsOrigins: [webAppUrl, ...list(env.CORS_ORIGINS)],
-    publicShareBaseUrl: (env.PUBLIC_SHARE_BASE_URL ?? webAppUrl).replace(/\/+$/, ''),
+    publicShareBaseUrl: (env.PUBLIC_SHARE_BASE_URL || webAppUrl).replace(/\/+$/, ''),
     mobileRedirectUri: env.MOBILE_REDIRECT_URI ?? 'vaultkit://auth/callback',
     databaseUrl,
     redisUrl: env.REDIS_URL || null,
@@ -98,7 +101,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     storageSigningSecret,
     storage: {
       provider: (env.STORAGE_PROVIDER ?? 'local').toLowerCase(),
-      localDir: env.LOCAL_STORAGE_DIR ?? path.resolve(process.cwd(), 'storage'),
+      // One folder for the API and the workers: relative paths count from the repo root.
+      localDir: path.resolve(REPO_ROOT, env.LOCAL_STORAGE_DIR || 'storage'),
       r2: {
         accountId: env.R2_ACCOUNT_ID ?? '',
         accessKeyId: env.R2_ACCESS_KEY_ID ?? '',
