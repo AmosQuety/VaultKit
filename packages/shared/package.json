@@ -1,14 +1,17 @@
 {
   "name": "@vaultkit/shared",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json --outDir dist",
-    "test": "node -r ts-node/register/transpile-only --test src/**/*.test.ts"
-  }
-  ,"devDependencies": {
-    "@types/node": "^18.0.0",
-    "ts-node": "^10.0.0"
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test src/**/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
   }
 }

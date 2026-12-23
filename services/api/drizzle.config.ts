@@ -1,19 +1,13 @@
 import { defineConfig } from 'drizzle-kit';
-import * as dotenv from 'dotenv';
+import { loadEnvFile } from './src/config';
 
-dotenv.config();
-
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL is not set for Drizzle Kit');
-}
+loadEnvFile();
 
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './src/db/migrations',
   dialect: 'postgresql',
-  dbCredentials: {
-    url: process.env.DATABASE_URL,
-  },
+  dbCredentials: { url: process.env.DATABASE_URL ?? 'postgres://localhost:5432/vaultkit' },
   verbose: true,
-  strict: true,
+  strict: true
 });

@@ -11,4 +11,6 @@ export interface StorageAdapter {
   presign(key: string, expirySeconds: number): Promise<string>;
   move(fromKey: string, toKey: string): Promise<void>;
   exists(key: string): Promise<boolean>;
+  /** Lists object keys under a prefix. Used by the orphaned-file cleanup job. */
+  list(prefix: string): Promise<string[]>;
 }

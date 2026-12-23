@@ -13,9 +13,9 @@ export const workspaces = pgTable('workspaces', {
   storage_quota_bytes: bigint('storage_quota_bytes', { mode: 'number' }).default(2147483648).notNull(), // 2GB default
   plan: varchar('plan', { length: 50 }).default('free').notNull(),
   logo_url: text('logo_url'),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull(),
-  deleted_at: timestamp('deleted_at')
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  deleted_at: timestamp('deleted_at', { withTimezone: true })
 }, (table) => ({
   idxWorkspacesSlug: index('idx_workspaces_slug').on(table.slug),
   idxWorkspacesTenant: index('idx_workspaces_tenant').on(table.authhub_tenant_id)
@@ -31,10 +31,10 @@ export const workspace_members = pgTable('workspace_members', {
   avatar_url: text('avatar_url'),
   role: varchar('role', { length: 50 }).default('viewer').notNull(), // admin | editor | viewer
   invited_by: uuid('invited_by'), // Self-reference added in relations
-  joined_at: timestamp('joined_at'),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull(),
-  deleted_at: timestamp('deleted_at')
+  joined_at: timestamp('joined_at', { withTimezone: true }),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  deleted_at: timestamp('deleted_at', { withTimezone: true })
 }, (table) => ({
   idxMembersWorkspace: index('idx_members_workspace').on(table.workspace_id),
   idxMembersUser: index('idx_members_user').on(table.authhub_user_id),
@@ -49,9 +49,9 @@ export const collections = pgTable('collections', {
   name: varchar('name', { length: 255 }).notNull(),
   path: text('path').notNull(),
   created_by: uuid('created_by').notNull().references(() => workspace_members.id),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull(),
-  deleted_at: timestamp('deleted_at')
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  deleted_at: timestamp('deleted_at', { withTimezone: true })
 }, (table) => ({
   idxCollectionsWorkspace: index('idx_collections_workspace').on(table.workspace_id),
   idxCollectionsParent: index('idx_collections_parent').on(table.parent_id),
@@ -74,11 +74,13 @@ export const assets = pgTable('assets', {
   status: varchar('status', { length: 50 }).default('processing').notNull(), // processing | ready | processing_failed
   approval_status: varchar('approval_status', { length: 50 }).default('pending').notNull(), // pending | approved | revision_requested
   blur_hash: text('blur_hash'),
+  metadata: jsonb('metadata'),
+  storage_tier: varchar('storage_tier', { length: 20 }).default('hot').notNull(), // hot | cold
   uploaded_by: uuid('uploaded_by').notNull().references(() => workspace_members.id),
-  last_accessed_at: timestamp('last_accessed_at'),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull(),
-  deleted_at: timestamp('deleted_at')
+  last_accessed_at: timestamp('last_accessed_at', { withTimezone: true }),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  deleted_at: timestamp('deleted_at', { withTimezone: true })
 }, (table) => ({
   idxAssetsWorkspace: index('idx_assets_workspace').on(table.workspace_id),
   idxAssetsCollection: index('idx_assets_collection').on(table.collection_id),
@@ -98,7 +100,7 @@ export const asset_versions = pgTable('asset_versions', {
   storage_key: text('storage_key').notNull(),
   uploaded_by: uuid('uploaded_by').notNull().references(() => workspace_members.id),
   note: text('note'),
-  created_at: timestamp('created_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxVersionsAsset: index('idx_versions_asset').on(table.asset_id),
   uniqAssetVersion: unique('uniq_asset_version').on(table.asset_id, table.version_number)
@@ -114,8 +116,8 @@ export const asset_previews = pgTable('asset_previews', {
   height_px: integer('height_px'),
   file_type: varchar('file_type', { length: 50 }),
   size_bytes: bigint('size_bytes', { mode: 'number' }),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  expires_at: timestamp('expires_at')
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  expires_at: timestamp('expires_at', { withTimezone: true })
 }, (table) => ({
   idxPreviewsAsset: index('idx_previews_asset').on(table.asset_id),
   uniqAssetSize: unique('uniq_asset_size').on(table.asset_id, table.size)
@@ -126,7 +128,7 @@ export const tags = pgTable('tags', {
   id: uuid('id').primaryKey().defaultRandom(),
   workspace_id: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   name: varchar('name', { length: 100 }).notNull(),
-  created_at: timestamp('created_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   uniqWorkspaceTag: unique('uniq_workspace_tag').on(table.workspace_id, table.name)
 }));
@@ -136,7 +138,7 @@ export const asset_tags = pgTable('asset_tags', {
   asset_id: uuid('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
   tag_id: uuid('tag_id').notNull().references(() => tags.id, { onDelete: 'cascade' }),
   added_by: uuid('added_by').references(() => workspace_members.id),
-  created_at: timestamp('created_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   pkAssetTags: primaryKey({ columns: [table.asset_id, table.tag_id] }),
   idxAssetTagsAsset: index('idx_asset_tags_asset').on(table.asset_id),
@@ -157,10 +159,13 @@ export const share_links = pgTable('share_links', {
   is_whatsapp: boolean('is_whatsapp').default(false).notNull(),
   single_use: boolean('single_use').default(false).notNull(),
   access_count: integer('access_count').default(0).notNull(),
-  expires_at: timestamp('expires_at'),
-  revoked_at: timestamp('revoked_at'),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull()
+  download_count: integer('download_count').default(0).notNull(),
+  notify_on_access: boolean('notify_on_access').default(false).notNull(),
+  last_accessed_at: timestamp('last_accessed_at', { withTimezone: true }),
+  expires_at: timestamp('expires_at', { withTimezone: true }),
+  revoked_at: timestamp('revoked_at', { withTimezone: true }),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxShareLinksToken: index('idx_share_links_token').on(table.token),
   idxShareLinksWorkspace: index('idx_share_links_workspace').on(table.workspace_id),
@@ -174,9 +179,10 @@ export const approval_events = pgTable('approval_events', {
   asset_id: uuid('asset_id').notNull().references(() => assets.id),
   action: varchar('action', { length: 30 }).notNull(), // approved | revision_requested
   client_note: text('client_note'),
+  client_name: varchar('client_name', { length: 255 }),
   client_ip: varchar('client_ip', { length: 45 }),
   client_ua: text('client_ua'),
-  created_at: timestamp('created_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxApprovalEventsAsset: index('idx_approval_events_asset').on(table.asset_id),
   idxApprovalEventsLink: index('idx_approval_events_link').on(table.share_link_id)
@@ -187,7 +193,7 @@ export const upload_sessions = pgTable('upload_sessions', {
   id: uuid('id').primaryKey().defaultRandom(),
   workspace_id: uuid('workspace_id').notNull().references(() => workspaces.id),
   member_id: uuid('member_id').notNull().references(() => workspace_members.id),
-  idempotency_key: varchar('idempotency_key', { length: 64 }).notNull().unique(),
+  idempotency_key: varchar('idempotency_key', { length: 128 }).notNull().unique(),
   filename: varchar('filename', { length: 500 }).notNull(),
   file_type: varchar('file_type', { length: 100 }),
   total_size_bytes: bigint('total_size_bytes', { mode: 'number' }).notNull(),
@@ -197,9 +203,13 @@ export const upload_sessions = pgTable('upload_sessions', {
   storage_key: text('storage_key'),
   status: varchar('status', { length: 30 }).default('in_progress').notNull(), // in_progress | complete | failed
   collection_id: uuid('collection_id').references(() => collections.id),
-  expires_at: timestamp('expires_at').defaultNow().notNull(), // default handles in app or db
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull()
+  asset_id: uuid('asset_id').references(() => assets.id), // set when the upload is a new version of an existing asset
+  expected_content_hash: varchar('expected_content_hash', { length: 64 }),
+  version_note: text('version_note'),
+  result_asset_id: uuid('result_asset_id'),
+  expires_at: timestamp('expires_at', { withTimezone: true }).defaultNow().notNull(), // default handles in app or db
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxUploadSessionsKey: index('idx_upload_sessions_key').on(table.idempotency_key),
   idxUploadSessionsMember: index('idx_upload_sessions_member').on(table.member_id)
@@ -212,21 +222,23 @@ export const upload_chunks = pgTable('upload_chunks', {
   chunk_index: integer('chunk_index').notNull(),
   size_bytes: integer('size_bytes').notNull(),
   checksum: varchar('checksum', { length: 64 }),
-  uploaded_at: timestamp('uploaded_at').defaultNow().notNull()
+  uploaded_at: timestamp('uploaded_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   uniqSessionChunk: unique('uniq_session_chunk').on(table.session_id, table.chunk_index)
 }));
 
 // IDEMPOTENCY KEYS
 export const idempotency_keys = pgTable('idempotency_keys', {
-  key: varchar('key', { length: 64 }).primaryKey(),
+  // Stored as `${member_id}:${client key}` so two members can never collide on a key.
+  key: varchar('key', { length: 128 }).primaryKey(),
   workspace_id: uuid('workspace_id').notNull().references(() => workspaces.id),
   member_id: uuid('member_id').notNull().references(() => workspace_members.id),
   request_path: varchar('request_path', { length: 500 }).notNull(),
+  request_hash: varchar('request_hash', { length: 64 }),
   response_status: integer('response_status').notNull(),
   response_body: jsonb('response_body').notNull(),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  expires_at: timestamp('expires_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  expires_at: timestamp('expires_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxIdempotencyExpires: index('idx_idempotency_expires').on(table.expires_at)
 }));
@@ -241,10 +253,64 @@ export const notifications = pgTable('notifications', {
   body: text('body'),
   asset_id: uuid('asset_id').references(() => assets.id),
   share_link_id: uuid('share_link_id').references(() => share_links.id),
-  read_at: timestamp('read_at'),
-  created_at: timestamp('created_at').defaultNow().notNull()
+  read_at: timestamp('read_at', { withTimezone: true }),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxNotificationsMember: index('idx_notifications_member').on(table.member_id)
+}));
+
+// WORKSPACE INVITES
+// An invite reserves a role for an email address. It turns into a workspace_members
+// row the first time that person signs in to this workspace through AuthHub.
+export const workspace_invites = pgTable('workspace_invites', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspace_id: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  email: varchar('email', { length: 255 }).notNull(),
+  role: varchar('role', { length: 50 }).default('viewer').notNull(),
+  invited_by: uuid('invited_by').notNull().references(() => workspace_members.id),
+  expires_at: timestamp('expires_at', { withTimezone: true }).notNull(),
+  accepted_at: timestamp('accepted_at', { withTimezone: true }),
+  accepted_member_id: uuid('accepted_member_id'),
+  revoked_at: timestamp('revoked_at', { withTimezone: true }),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+}, (table) => ({
+  idxInvitesWorkspace: index('idx_invites_workspace').on(table.workspace_id),
+  idxInvitesEmail: index('idx_invites_email').on(table.email)
+}));
+
+// NOTIFICATION PREFERENCES (FR8: per user per workspace)
+export const notification_preferences = pgTable('notification_preferences', {
+  member_id: uuid('member_id').primaryKey().references(() => workspace_members.id, { onDelete: 'cascade' }),
+  workspace_id: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  preferences: jsonb('preferences').notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+});
+
+// PUSH TOKENS (Expo push notifications)
+export const push_tokens = pgTable('push_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  member_id: uuid('member_id').notNull().references(() => workspace_members.id, { onDelete: 'cascade' }),
+  token: varchar('token', { length: 255 }).notNull(),
+  platform: varchar('platform', { length: 20 }),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+}, (table) => ({
+  uniqMemberToken: unique('uniq_member_push_token').on(table.member_id, table.token)
+}));
+
+// WEBHOOK ENDPOINTS (outgoing webhooks, docs/vaultkit-api.md "Webhooks")
+export const webhook_endpoints = pgTable('webhook_endpoints', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspace_id: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  events: jsonb('events').notNull(), // string[]
+  secret: text('secret').notNull(), // encrypted at rest
+  created_by: uuid('created_by').notNull().references(() => workspace_members.id),
+  last_delivery_at: timestamp('last_delivery_at', { withTimezone: true }),
+  last_delivery_status: integer('last_delivery_status'),
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  deleted_at: timestamp('deleted_at', { withTimezone: true })
+}, (table) => ({
+  idxWebhooksWorkspace: index('idx_webhooks_workspace').on(table.workspace_id)
 }));
 
 // SUBSCRIPTIONS
@@ -257,11 +323,11 @@ export const subscriptions = pgTable('subscriptions', {
   currency: varchar('currency', { length: 10 }).default('UGX').notNull(),
   amount: integer('amount'),
   billing_cycle: varchar('billing_cycle', { length: 20 }).default('monthly').notNull(),
-  current_period_start: timestamp('current_period_start'),
-  current_period_end: timestamp('current_period_end'),
+  current_period_start: timestamp('current_period_start', { withTimezone: true }),
+  current_period_end: timestamp('current_period_end', { withTimezone: true }),
   external_ref: varchar('external_ref', { length: 255 }),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 });
 
 // PROCESSING JOBS
@@ -274,10 +340,11 @@ export const processing_jobs = pgTable('processing_jobs', {
   attempts: integer('attempts').default(0).notNull(),
   error_message: text('error_message'),
   duration_ms: integer('duration_ms'),
-  created_at: timestamp('created_at').defaultNow().notNull(),
-  updated_at: timestamp('updated_at').defaultNow().notNull()
+  created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   idxJobsAsset: index('idx_jobs_asset').on(table.asset_id),
+  uniqJobsAssetType: unique('uniq_jobs_asset_type').on(table.asset_id, table.job_type),
   idxJobsStatus: index('idx_jobs_status').on(table.status)
 }));
 

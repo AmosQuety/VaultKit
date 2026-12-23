@@ -1,69 +1,49 @@
-import dotenv from 'dotenv';
-import { pgPool } from '../db/client';
-import fs from 'fs';
-import path from 'path';
+import { eq } from 'drizzle-orm';
+import { loadConfig, loadEnvFile } from '../config';
+import { createDb } from '../db/client';
+import { subscriptions, workspace_members, workspaces } from '../db/schema';
 
-dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
-
-async function runMigration() {
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', '0001_init.sql'), 'utf8');
-  const client = await pgPool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(sql);
-    await client.query('COMMIT');
-    console.log('Migration applied');
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Migration failed', err);
-    process.exit(1);
-  } finally {
-    client.release();
-  }
-}
-
-async function seedData() {
-  const client = await pgPool.connect();
-  try {
-    const workspaceRes = await client.query(
-      `INSERT INTO workspaces (name, slug, authhub_tenant_id, authhub_client_id, plan)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (slug) DO NOTHING
-       RETURNING id`,
-      ['Test Workspace', 'test-workspace', 'tenant_test_workspace', 'client_test_workspace', 'free']
-    );
-    let workspaceId: string;
-    if (workspaceRes.rows.length > 0) {
-      workspaceId = workspaceRes.rows[0].id;
-    } else {
-      const res = await client.query(`SELECT id FROM workspaces WHERE slug = $1`, ['test-workspace']);
-      workspaceId = res.rows[0].id;
-    }
-
-    const memberRes = await client.query(
-      `INSERT INTO workspace_members (workspace_id, authhub_user_id, email, display_name, role, joined_at)
-       VALUES ($1, $2, $3, $4, $5, now())
-       ON CONFLICT (workspace_id, authhub_user_id) DO NOTHING
-       RETURNING id`,
-      [workspaceId, 'authhub_user_test_1', 'owner@example.com', 'Owner Test', 'admin']
-    );
-
-    console.log('Seed complete');
-  } catch (err) {
-    console.error('Seeding failed', err);
-    process.exit(1);
-  } finally {
-    client.release();
-  }
-}
-
+/**
+ * Creates a development workspace and admin member.
+ * Set SEED_AUTHHUB_CLIENT_ID, SEED_AUTHHUB_TENANT_ID and SEED_AUTHHUB_USER_ID to the
+ * ids of a real AuthHub client and user if you want to sign in to it.
+ */
 async function main() {
-  await runMigration();
-  await seedData();
-  await pgPool.end();
+  loadEnvFile();
+  const config = loadConfig();
+  const { db, close } = createDb(config.databaseUrl);
+  const slug = process.env.SEED_WORKSPACE_SLUG ?? 'test-workspace';
+  const existing = await db.select().from(workspaces).where(eq(workspaces.slug, slug)).limit(1);
+  let ws = existing[0];
+  if (!ws) {
+    [ws] = await db
+      .insert(workspaces)
+      .values({
+        name: 'Test Workspace',
+        slug,
+        authhub_tenant_id: process.env.SEED_AUTHHUB_TENANT_ID ?? 'tenant_test_workspace',
+        authhub_client_id: process.env.SEED_AUTHHUB_CLIENT_ID ?? 'client_test_workspace',
+        plan: 'free'
+      })
+      .returning();
+    await db.insert(subscriptions).values({ workspace_id: ws.id, plan: 'free', currency: 'UGX', amount: 0 });
+  }
+  await db
+    .insert(workspace_members)
+    .values({
+      workspace_id: ws.id,
+      authhub_user_id: process.env.SEED_AUTHHUB_USER_ID ?? 'authhub_user_test_1',
+      email: process.env.SEED_EMAIL ?? 'owner@example.com',
+      display_name: 'Owner Test',
+      role: 'admin',
+      joined_at: new Date()
+    })
+    .onConflictDoNothing();
+  console.log(`Seeded workspace "${slug}" (${ws.id})`);
+  await close();
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((err) => {
+  console.error('Seeding failed', err);
   process.exit(1);
 });
