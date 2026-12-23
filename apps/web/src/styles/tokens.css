@@ -1,26 +1,82 @@
+/* docs/Vaultkit  DESIGN_SYSTEM.md — "Calm Infrastructure". No gradients, 0.5px borders, <=150ms transitions. */
 :root {
-  --vk-bg: #0b0f14;
-  --vk-surface: #111722;
-  --vk-surface-2: #161d2a;
-  --vk-border: rgba(255, 255, 255, 0.12);
-  --vk-text: #edf1f7;
-  --vk-text-muted: #96a0af;
+  --vk-bg: #0e0f11;
+  --vk-surface: #16181c;
+  --vk-surface2: #1e2128;
+  --vk-surface3: #252830;
+  --vk-border: rgba(255, 255, 255, 0.07);
+  --vk-border2: rgba(255, 255, 255, 0.13);
+  --vk-border3: rgba(255, 255, 255, 0.2);
+  --vk-text: #e8e9eb;
+  --vk-text2: #9ca3af;
+  --vk-text3: #6b7280;
   --vk-accent: #e8784a;
-  --vk-danger: #cf5a52;
-  --vk-success: #68b684;
-  --vk-shadow: 0 12px 36px rgba(0, 0, 0, 0.24);
-  --vk-radius: 18px;
-  --vk-mono: 'IBM Plex Mono', monospace;
-  --vk-sans: 'Sora', sans-serif;
+  --vk-accent-dim: rgba(232, 120, 74, 0.12);
+  --vk-accent-text: #f4a07a;
+  --vk-success: #34d399;
+  --vk-success-dim: rgba(52, 211, 153, 0.12);
+  --vk-warning: #fbbf24;
+  --vk-warning-dim: rgba(251, 191, 36, 0.1);
+  --vk-danger: #f87171;
+  --vk-danger-dim: rgba(248, 113, 113, 0.1);
+  --vk-info: #4a9eff;
+  --vk-info-dim: rgba(74, 158, 255, 0.1);
+  --vk-thumb: #1e2128;
+  --vk-sans: 'Sora', system-ui, sans-serif;
+  --vk-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --vk-bg: #f5f4f0;
+    --vk-surface: #ffffff;
+    --vk-surface2: #f0ede6;
+    --vk-surface3: #e8e5de;
+    --vk-border: rgba(0, 0, 0, 0.07);
+    --vk-border2: rgba(0, 0, 0, 0.13);
+    --vk-border3: rgba(0, 0, 0, 0.2);
+    --vk-text: #1a1a1a;
+    --vk-text2: #6b7280;
+    --vk-text3: #9ca3af;
+    --vk-accent: #c5522d;
+    --vk-accent-dim: rgba(197, 82, 45, 0.08);
+    --vk-accent-text: #c5522d;
+    --vk-success: #059669;
+    --vk-success-dim: rgba(5, 150, 105, 0.08);
+    --vk-warning: #d97706;
+    --vk-warning-dim: rgba(217, 119, 6, 0.08);
+    --vk-danger: #dc2626;
+    --vk-danger-dim: rgba(220, 38, 38, 0.08);
+    --vk-info: #2563eb;
+    --vk-info-dim: rgba(37, 99, 235, 0.08);
+    --vk-thumb: #e8e5de;
+    color-scheme: light;
+  }
 }
 
 [data-theme='light'] {
-  --vk-bg: #f4f1ec;
-  --vk-surface: #fffaf6;
-  --vk-surface-2: #f4ece5;
-  --vk-border: rgba(29, 21, 17, 0.12);
-  --vk-text: #1b1714;
-  --vk-text-muted: #6d6258;
+  --vk-bg: #f5f4f0;
+  --vk-surface: #ffffff;
+  --vk-surface2: #f0ede6;
+  --vk-surface3: #e8e5de;
+  --vk-border: rgba(0, 0, 0, 0.07);
+  --vk-border2: rgba(0, 0, 0, 0.13);
+  --vk-border3: rgba(0, 0, 0, 0.2);
+  --vk-text: #1a1a1a;
+  --vk-text2: #6b7280;
+  --vk-text3: #9ca3af;
   --vk-accent: #c5522d;
-  --vk-shadow: 0 12px 36px rgba(37, 24, 15, 0.08);
+  --vk-accent-dim: rgba(197, 82, 45, 0.08);
+  --vk-accent-text: #c5522d;
+  --vk-success: #059669;
+  --vk-success-dim: rgba(5, 150, 105, 0.08);
+  --vk-warning: #d97706;
+  --vk-warning-dim: rgba(217, 119, 6, 0.08);
+  --vk-danger: #dc2626;
+  --vk-danger-dim: rgba(220, 38, 38, 0.08);
+  --vk-info: #2563eb;
+  --vk-info-dim: rgba(37, 99, 235, 0.08);
+  --vk-thumb: #e8e5de;
+  color-scheme: light;
 }
