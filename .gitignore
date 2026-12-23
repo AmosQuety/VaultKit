@@ -44,3 +44,4 @@ Thumbs.db
 .eslintcache
 tmp/
 temp/
+storage/
