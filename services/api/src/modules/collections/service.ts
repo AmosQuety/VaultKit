@@ -106,7 +106,7 @@ export async function updateCollection(deps: AppDeps, workspaceId: string, id: s
     if (newPath !== row.path) {
       await tx
         .update(collections)
-        .set({ path: sql`${newPath} || substring(${collections.path} from ${row.path.length + 1})`, updated_at: new Date() })
+        .set({ path: sql`${newPath}::text || substring(${collections.path} from ${row.path.length + 1}::int)`, updated_at: new Date() })
         .where(and(eq(collections.workspace_id, workspaceId), like(collections.path, `${row.path.replace(/[%_\\]/g, (c) => `\\${c}`)}/%`)));
     }
   });
