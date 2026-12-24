@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { config } from '../../config';
+import { AppError } from '../../lib/errors';
 
 export interface AuthHubTokenResponse {
   access_token: string;
@@ -7,6 +7,7 @@ export interface AuthHubTokenResponse {
   id_token?: string;
   token_type: string;
   expires_in: number;
+  scope?: string;
 }
 
 export interface PkcePair {
@@ -17,161 +18,126 @@ export interface PkcePair {
 export function createPkcePair(): PkcePair {
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-
   return { codeVerifier, codeChallenge };
 }
 
-export function buildAuthorizeUrl(input: {
-  clientId: string;
-  redirectUri: string;
-  scope: string;
-  state: string;
-  codeChallenge: string;
-  codeChallengeMethod?: 'S256';
-}): string {
-  const url = new URL('/api/v1/oauth/authorize', config.authhubBaseUrl);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('client_id', input.clientId);
-  url.searchParams.set('redirect_uri', input.redirectUri);
-  url.searchParams.set('scope', input.scope);
-  url.searchParams.set('state', input.state);
-  url.searchParams.set('code_challenge', input.codeChallenge);
-  url.searchParams.set('code_challenge_method', input.codeChallengeMethod ?? 'S256');
-  return url.toString();
+/** Everything VaultKit asks of AuthHub, behind an interface so tests can fake it. */
+export interface AuthHubClient {
+  authorizeUrl(input: { clientId: string; redirectUri: string; scope: string; state: string; codeChallenge: string; nonce?: string }): string;
+  exchangeCode(input: { code: string; state: string; clientId: string; clientSecret?: string | null; redirectUri: string; codeVerifier: string }): Promise<AuthHubTokenResponse>;
+  refresh(input: { refreshToken: string; clientId: string; clientSecret?: string | null }): Promise<AuthHubTokenResponse>;
+  revoke(token: string): Promise<void>;
+  /** Proves a client id + secret pair is real by running a client_credentials grant. */
+  verifyClientCredentials(input: { clientId: string; clientSecret: string }): Promise<boolean>;
+  registerUser(input: { clientId: string; email: string; password: string; name?: string }): Promise<{ userId: string }>;
 }
 
-export async function exchangeAuthorizationCode(input: {
-  code: string;
-  clientId: string;
-  clientSecret?: string;
-  redirectUri: string;
-  codeVerifier: string;
-}): Promise<AuthHubTokenResponse> {
-  const params: Record<string, string> = {
-    grant_type: 'authorization_code',
-    code: input.code,
-    client_id: input.clientId,
-    redirect_uri: input.redirectUri,
-    code_verifier: input.codeVerifier
-  };
-
-  if (input.clientSecret) {
-    params.client_secret = input.clientSecret;
+async function readError(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const parsed = JSON.parse(text);
+    return parsed.error_description ?? parsed.error ?? parsed.message ?? text;
+  } catch {
+    return text;
   }
-
-  const body = new URLSearchParams(params);
-
-  const response = await fetch(new URL('/api/v1/oauth/token', config.authhubBaseUrl), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => '');
-    throw new Error(`AuthHub token exchange failed with status ${response.status}: ${errorText}`);
-  }
-
-  return (await response.json()) as AuthHubTokenResponse;
 }
 
-export async function refreshAccessToken(input: {
-  refreshToken: string;
-  clientId: string;
-  clientSecret?: string;
-}): Promise<AuthHubTokenResponse> {
-  const params: Record<string, string> = {
-    grant_type: 'refresh_token',
-    refresh_token: input.refreshToken,
-    client_id: input.clientId
-  };
+export function createAuthHubClient(baseUrl: string, fetchImpl: typeof fetch = fetch): AuthHubClient {
+  const url = (path: string) => new URL(path, baseUrl).toString();
 
-  if (input.clientSecret) {
-    params.client_secret = input.clientSecret;
-  }
-
-  const body = new URLSearchParams(params);
-
-  const response = await fetch(new URL('/api/v1/oauth/token', config.authhubBaseUrl), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => '');
-    throw new Error(`AuthHub refresh failed with status ${response.status}: ${errorText}`);
-  }
-
-  return (await response.json()) as AuthHubTokenResponse;
-}
-
-export async function provisionWorkspaceTenant(name: string, slug: string): Promise<{ tenantId: string; clientId: string; clientSecret: string | null }> {
-  const developerToken = config.authhubDeveloperAccessToken || config.authhubAdminToken;
-  if (!developerToken) {
-    throw new Error('AUTHHUB_DEVELOPER_ACCESS_TOKEN (or AUTHHUB_ADMIN_TOKEN) must be set');
-  }
-
-  const response = await fetch(new URL('/api/v1/developer/clients', config.authhubBaseUrl), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${developerToken}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      name: `${name} — VaultKit`,
-      redirectUris: [`${config.webAppUrl}/auth/callback`],
-      isConfidential: false
-    })
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`AuthHub client provisioning failed with status ${response.status}: ${errText}`);
-  }
-
-  const body = (await response.json()) as {
-    client?: { clientId?: string; clientSecret?: string | null };
-    tenant?: { id?: string; clientId?: string };
-  };
-
-  const clientId = body.client?.clientId;
-  const tenantId = body.tenant?.id ?? body.tenant?.clientId;
-
-  if (!clientId || !tenantId) {
-    throw new Error('AuthHub developer client response did not include tenant/client identifiers');
+  async function tokenRequest(params: Record<string, string>): Promise<AuthHubTokenResponse> {
+    let res: Response;
+    try {
+      res = await fetchImpl(url('/api/v1/oauth/token'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams(params)
+      });
+    } catch (err) {
+      throw new AppError(502, 'AUTHHUB_ERROR', `AuthHub is unreachable: ${(err as Error).message}`);
+    }
+    if (!res.ok) {
+      const reason = await readError(res);
+      throw new AppError(res.status >= 500 ? 502 : 401, res.status >= 500 ? 'AUTHHUB_ERROR' : 'INVALID_TOKEN', `AuthHub rejected the request: ${reason}`);
+    }
+    return (await res.json()) as AuthHubTokenResponse;
   }
 
   return {
-    tenantId,
-    clientId,
-    clientSecret: body.client?.clientSecret ?? null
-  };
-}
-
-export async function registerWorkspaceUser(input: {
-  clientId: string;
-  email: string;
-  password: string;
-  name?: string;
-}): Promise<any> {
-  const response = await fetch(new URL('/api/v1/auth/register', config.authhubBaseUrl), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
+    authorizeUrl({ clientId, redirectUri, scope, state, codeChallenge, nonce }) {
+      const u = new URL(url('/api/v1/oauth/authorize'));
+      u.searchParams.set('response_type', 'code');
+      u.searchParams.set('client_id', clientId);
+      u.searchParams.set('redirect_uri', redirectUri);
+      u.searchParams.set('scope', scope);
+      u.searchParams.set('state', state);
+      u.searchParams.set('code_challenge', codeChallenge);
+      u.searchParams.set('code_challenge_method', 'S256');
+      if (nonce) u.searchParams.set('nonce', nonce);
+      return u.toString();
     },
-    body: JSON.stringify({
-      email: input.email,
-      password: input.password,
-      client_id: input.clientId,
-      ...(input.name ? { name: input.name } : {})
-    })
-  });
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`AuthHub user registration failed with status ${response.status}: ${errText}`);
-  }
+    exchangeCode({ code, state, clientId, clientSecret, redirectUri, codeVerifier }) {
+      // AuthHub binds `state` to the code and rejects the exchange unless it is echoed back.
+      const params: Record<string, string> = {
+        grant_type: 'authorization_code',
+        code,
+        state,
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code_verifier: codeVerifier
+      };
+      if (clientSecret) params.client_secret = clientSecret;
+      return tokenRequest(params);
+    },
 
-  return await response.json();
+    refresh({ refreshToken, clientId, clientSecret }) {
+      const params: Record<string, string> = { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId };
+      if (clientSecret) params.client_secret = clientSecret;
+      return tokenRequest(params);
+    },
+
+    async revoke(token) {
+      try {
+        await fetchImpl(url('/api/v1/auth/revoke'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token })
+        });
+      } catch {
+        // Best effort: the local session is cleared whether or not AuthHub answers.
+      }
+    },
+
+    async verifyClientCredentials({ clientId, clientSecret }) {
+      try {
+        await tokenRequest({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret });
+        return true;
+      } catch (err) {
+        if (err instanceof AppError && err.code === 'AUTHHUB_ERROR') throw err;
+        return false;
+      }
+    },
+
+    async registerUser({ clientId, email, password, name }) {
+      let res: Response;
+      try {
+        res = await fetchImpl(url('/api/v1/auth/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password, client_id: clientId, ...(name ? { name } : {}) })
+        });
+      } catch (err) {
+        throw new AppError(502, 'AUTHHUB_ERROR', `AuthHub is unreachable: ${(err as Error).message}`);
+      }
+      if (res.status === 409) {
+        throw new AppError(409, 'CONFLICT', 'That email already has an account in this AuthHub tenant. Sign in instead.');
+      }
+      if (!res.ok) throw new AppError(502, 'AUTHHUB_ERROR', `AuthHub registration failed: ${await readError(res)}`);
+      const body = (await res.json()) as { userId?: string; id?: string; user?: { id?: string } };
+      const userId = body.userId ?? body.id ?? body.user?.id;
+      if (!userId) throw new AppError(502, 'AUTHHUB_ERROR', 'AuthHub registration response had no user id');
+      return { userId: String(userId) };
+    }
+  };
 }

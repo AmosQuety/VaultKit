@@ -1,41 +1,30 @@
 # Done
 
-Completed tasks and notes
- 
-- [2026-05-31] Updated `NEXT_STEPS.md` to align with Phase 1 Agent Prompt and docs; consolidated actionable next steps and recorded design decisions (public clients + PKCE; web uses server `GET /auth/login`).
+## December 2026: VaultKit finished for Phase 1 (branch `feat/finish-vaultkit`)
 
-- [2026-05-31] Updated the workspace provisioning model for Phase 1 so VaultKit accepts pre-provisioned AuthHub credentials at workspace creation time instead of trying to create tenants programmatically.
-	- Result: `POST /workspaces` now requires the AuthHub tenant ID, client ID, and client secret in the request body; the secret is stored server-side only.
-	- Rationale: AuthHub does not expose a VaultKit-friendly provisioning token flow in Phase 1, so workspace creation now depends on manually created dashboard credentials.
+### What was there before
+The API was about half built and had bugs (the Redis client crashed when Redis was not set, the share module was a stub, and four workers listened on one queue and dropped each other's jobs). The web app used fake React type shims and placeholder pages. The mobile app and the workers were stubs. The monorepo did not build.
 
-- [2026-05-31] Recorded decisions moved from `NEXT_STEPS.md` to this `DONE.md` file.
+### What is built now
+- **Monorepo**: pnpm 10 + turbo 2, one root `.env`, every package typechecks, builds and tests.
+- **API** (`services/api`): AuthHub sign-in with PKCE, state and nonce checks; ID token verified against JWKS; HttpOnly cookies on web, tokens in the body for the phone app; refresh and logout. Workspaces, members, invites, roles and plan limits. Chunked resumable uploads with checksums, versions and quota checks. Folders, tags, search and cursor pagination. Share links with password, expiry, single use and downloads; public approve and request-changes. Notifications (in-app, Expo push, preferences) and signed webhooks. Idempotency keys on every write, per-plan rate limits, signed local file URLs. Fresh migration `0000_init.sql`.
+- **Workers** (`services/workers`): one BullMQ worker that runs blur-hash, previews (sm 100, md 400, lg 1200 px WebP), metadata and PDF cover jobs; marks files ready or failed and tells the uploader. Maintenance: expired uploads every 6 hours; daily clean-up, quota recount and cold-file marking.
+- **Web app** (`apps/web`): sign-in, workspace creation, dashboard, files with search and bulk actions, folders, file page with versions and previews, share dialog, approvals, share links, members and invites, notifications, settings, and the public share page.
+- **Mobile app** (`apps/mobile`): Expo SDK 51 for iOS, Android and the web. Home, files, folders, file page with sharing, upload queue with sync status, notifications and settings. Works offline (SQLite on phones, local storage on the web).
+- **Checks**: 94 unit and integration tests; `scripts/e2e.sh` runs the whole stack against real Postgres, Redis and BullMQ, then opens the mobile web build in a DOM and signs in.
 
-- [2026-05-31] Ran targeted TypeScript checks for edited files in `@vaultkit/api` and validated the edits; captured full `tsc` output which shows unrelated repository-wide type and build issues.
+### Decisions
+- **Workspace in each request**: AuthHub access tokens carry no client id, so the workspace comes from the `X-Workspace-ID` header (phone) or the `vk_workspace` cookie (web), and membership is checked on every request.
+- **Scopes**: VaultKit uses the token's scopes limited by the member's role. AuthHub's refresh grant currently returns tokens with no scopes, so VaultKit falls back to the role's scopes. Fixing that in AuthHub would let VaultKit drop the fallback.
+- **Confidential AuthHub clients**: each workspace's client secret is stored encrypted (AES-256-GCM with `ENCRYPTION_KEY`) and checked with a client-credentials call when the workspace is created.
+- **Invites** give a join link (VaultKit sends no email yet) and are claimed only by a signed-in user with the same verified email.
+- **Share link passwords** use scrypt from Node's standard library instead of bcrypt, so there is no native module to build.
+- **PDF previews** are a cover card with the page count. A real first-page render needs pdf.js or a sharp build with PDF support.
+- **Cold storage** is a flag in the database. Moving the bytes to a cheaper class is a bucket lifecycle rule.
+- **Upload completion** joins the chunks in memory (`MAX_UPLOAD_BYTES`, default 500 MB). Very large files would need multipart copy on the store.
+- **Deleted files** are soft-deleted; their previews are removed after 7 days and the originals are kept.
+- **One React (18.2)** across the repo, because Expo SDK 51 pins it, with pnpm's hoisted layout (`.npmrc`) that Expo needs.
+- **Mobile web build** keeps the session in `sessionStorage` and queued files only while the tab is open, because a browser can't reopen a picked file after a reload.
 
-- [2026-05-31] Mobile PKCE flow — Implemented
-	✓ Implemented — `apps/mobile/src/lib/authhub.client.ts` calls server `GET /auth/login?workspace={slug}`, opens the AuthHub redirect with `expo-linking`, and posts back to `GET /auth/callback?code&state`; tokens stored in `expo-secure-store` via `apps/mobile/src/lib/storage.ts`.
-	✓ TypeScript support — added ambient declaration files for the mobile JSX/runtime gaps so the package-level strict typecheck passes without `any` in the files we introduced.
-	✓ Validation — `pnpm --filter @vaultkit/mobile exec tsc -p tsconfig.json --noEmit` passes.
-
-Notes:
-- The full `tsc` run reported 60 type errors across multiple modules unrelated to the auth edits; investigation is in progress.
-
-- [2026-05-31] Web token storage & refresh — Implemented (Task 2)
-	✓ Implemented — Web tokens are now stored in HTTP-only cookies set by `GET /auth/callback` and rotated by `POST /auth/refresh` (cookies: `vaultkit_access`, `vaultkit_refresh`).
-	✓ Implemented — `apps/web/src/lib/authSession.ts` stores only non-sensitive session metadata (`clientId`) in `sessionStorage`; token material is HttpOnly and not accessible to JS.
-	✓ Implemented — `apps/web/src/lib/api.client.ts` now sends requests with `credentials: 'include'` and relies on server-side cookie authentication; it attempts a `POST /auth/refresh` on 401 to rotate cookies.
-	✓ Validation — `pnpm --filter @vaultkit/web exec tsc -p tsconfig.json --noEmit` passes for the web package.
-
-- [2026-05-31] PKCE lifecycle hardening — Implemented (Task 3)
-	✓ Implemented — Increased PKCE CSRF state TTL from 60s to 5 minutes and added state metadata and logging in `services/api/src/modules/auth/router.ts`.
-	✓ Implemented — Deferred deletion of the Redis `csrf:{state}` key until the authorization code exchange succeeds (single-use delete post-success), and return a helpful `restartUrl` when state is missing.
-	✓ Validation — `pnpm --filter @vaultkit/api exec tsc -p tsconfig.json --noEmit` reports no errors for the API package.
-
-- [2026-05-31] Docs: Update `AUTHHUB_REFERENCE.md` — Implemented (Task 4)
-	✓ Implemented — `docs/Vaultkit  AUTHHUB_REFERENCE.md` updated to document the PKCE public-client pattern, the server-side code→token exchange that sets HttpOnly cookies, the Redis PKCE state TTL change (60s → 5min), and the deferred delete behavior.
-	✓ Note — Added guidance for client-side code to use `credentials: 'include'`, and reminders about CORS/secure cookie configuration for deployments.
-
-- [2026-05-31] Tests: Provisioning, login redirect, and callback/token-exchange coverage — Implemented (Task 5)
-	✓ Implemented — Added `services/api/test/workspace-provisioning.test.js` to cover workspace provisioning, the PKCE login redirect, and the `/auth/callback` code→token exchange path.
-	✓ Validation — `pnpm --filter @vaultkit/api test` passes for the current harness.
-
+## Earlier work (May 2026)
+PKCE sign-in, HttpOnly cookies for the web, PKCE state hardening and the first AuthHub reference notes. All of this was reworked into the code above.

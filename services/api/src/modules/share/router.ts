@@ -1,50 +1,37 @@
-import db from '../../db/client';
-import { share_links } from '../../db/schema';
-import crypto from 'crypto';
-import { authMiddleware } from '../../middleware/auth.middleware';
-import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppDeps } from '../../deps';
+import { ok } from '../../lib/http';
+import { protect } from '../../middleware';
+import { parse, requireAuth } from '../../middleware/auth.exports';
+import { createShareLink, listShareLinks, revokeShareLink } from './service';
 
-export async function shareRoutes(app: any) {
-  app.post('/share', async (request: any, reply: any) => {
-    await authMiddleware(request, reply);
-    const user = request.auth?.member ?? request.auth?.user;
-    if (!user) {
-      reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required', status: 401 } });
-      return;
-    }
+const createSchema = z.object({
+  asset_id: z.string().uuid().optional(),
+  collection_id: z.string().uuid().optional(),
+  permission: z.enum(['view', 'download']).default('view'),
+  expires_in: z.enum(['1h', '24h', '7d', 'never', 'custom']).default('7d'),
+  expires_at: z.string().optional(),
+  password: z.string().min(4).max(200).optional(),
+  is_whatsapp: z.boolean().default(false),
+  single_use: z.boolean().default(false),
+  notify_on_access: z.boolean().default(false)
+});
 
-    const { workspace_id, asset_id, collection_id, permission = 'view', single_use = false, expires_at } = request.body ?? {};
-    const token = crypto.randomBytes(16).toString('hex');
-    const [row] = await db.insert(share_links).values({
-      workspace_id,
-      token,
-      link_type: asset_id ? 'asset' : 'collection',
-      asset_id: asset_id ?? null,
-      collection_id: collection_id ?? null,
-      created_by: user.sub ?? user.id,
-      permission,
-      single_use,
-      expires_at: expires_at ? new Date(expires_at) : null
-    }).returning();
-
-    reply.code(201).send({ success: true, data: { id: row.id, token: row.token, url: `${process.env.PUBLIC_URL ?? 'https://vaultkit.app'}/s/${row.token}` } });
+export async function shareRoutes(app: FastifyInstance, deps: AppDeps) {
+  app.post('/share', { preHandler: protect(deps, { scope: 'files:read', roles: ['editor', 'admin'], bucket: 'share' }) }, async (request, reply) => {
+    const auth = requireAuth(request);
+    return reply.status(201).send(ok(await createShareLink(deps, auth, parse(createSchema, request.body))));
   });
 
-  app.get('/s/:token', async (request: any, reply: any) => {
-    const token = request.params.token;
-    const rows = await db.select().from(share_links).where(eq(share_links.token, token));
-    reply.send({ success: true, data: rows[0] ?? null });
+  app.get('/share', { preHandler: protect(deps, { scope: 'files:read' }) }, async (request) => {
+    const auth = requireAuth(request);
+    const q = request.query as Record<string, string | undefined>;
+    return ok(await listShareLinks(deps, auth.workspace.id, { asset_id: q.asset_id, collection_id: q.collection_id, include_inactive: q.include_inactive === 'true' }));
   });
 
-  app.post('/s/:token/action', async (request: any, reply: any) => {
-    const token = request.params.token;
-    // Record approval/interaction events in downstream table (not implemented yet)
-    reply.send({ success: true, data: { message: 'Action recorded' } });
-  });
-
-  app.delete('/share/:id', async (request: any, reply: any) => {
-    const id = request.params.id;
-    await db.update(share_links).set({ revoked_at: new Date() }).where(eq(share_links.id, id)).returning();
-    reply.send({ success: true, data: { revoked: true } });
+  app.delete<{ Params: { id: string } }>('/share/:id', { preHandler: protect(deps, { scope: 'files:read', roles: ['editor', 'admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    return ok(await revokeShareLink(deps, auth, request.params.id));
   });
 }

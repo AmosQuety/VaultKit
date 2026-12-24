@@ -1,71 +1,56 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
-import { saveAuthSession } from '../../lib/authSession';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { errorMessage, API_BASE } from '../../lib/api';
+import { useSession } from '../../lib/session';
+import { Card, ErrorBanner, Spinner } from '../../components/ui';
 
-function getApiBaseUrl(): string {
-  const env = import.meta as ImportMeta & { env: { VITE_API_BASE_URL?: string } };
-  return env.env.VITE_API_BASE_URL ?? 'http://localhost:3001/api/v1';
-}
-
-export function AuthCallbackPage() {
-  const [status, setStatus] = useState<'loading' | 'error' | 'success'>('loading');
-  const [message, setMessage] = useState('Processing AuthHub callback...');
-
-  const search = useMemo(() => new URLSearchParams(window.location.search), []);
+export function CallbackPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { reload } = useSession();
+  const [error, setError] = useState<string | null>(null);
+  const ran = useRef(false);
 
   useEffect(() => {
-    const code = search.get('code');
-    const state = search.get('state');
-    const error = search.get('error');
-
-    if (error) {
-      setStatus('error');
-      setMessage(search.get('error_description') ?? error);
-      return;
-    }
-
-    if (!code || !state) {
-      setStatus('error');
-      setMessage('Missing authorization code or state.');
-      return;
-    }
-
-    const workspaceSlug = sessionStorage.getItem('vaultkit:last-workspace-slug');
-
-    void (async () => {
+    if (ran.current) return;
+    ran.current = true;
+    const code = params.get('code');
+    const state = params.get('state');
+    const oauthError = params.get('error');
+    if (oauthError) return setError(params.get('error_description') ?? oauthError);
+    if (!code || !state) return setError('The sign-in link is missing its code. Start signing in again.');
+    (async () => {
       try {
-        const response = await fetch(`${getApiBaseUrl()}/auth/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`);
-        const payload = await response.json();
-
-        if (!response.ok || !payload?.success) {
-          throw new Error(payload?.error?.message ?? 'AuthHub callback exchange failed');
-        }
-
-        // Server sets HttpOnly cookies for tokens; store only non-sensitive client metadata locally
-        if (payload.data?.clientId) saveAuthSession(payload.data.clientId);
-        setStatus('success');
-        setMessage('Signed in successfully. Redirecting...');
-
-        const redirectTarget = workspaceSlug ? `/w/${encodeURIComponent(workspaceSlug)}` : '/';
-        window.setTimeout(() => {
-          window.location.replace(redirectTarget);
-        }, 700);
-      } catch (caughtError) {
-        setStatus('error');
-        setMessage(caughtError instanceof Error ? caughtError.message : 'Unable to complete sign-in.');
+        // Cookies are set by this response, so it must include credentials.
+        const res = await fetch(`${API_BASE}/auth/callback`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, state })
+        });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body?.error?.message ?? 'Sign-in failed');
+        await reload();
+        const to = typeof body.data?.return_to === 'string' && body.data.return_to.startsWith('/') ? body.data.return_to : '/';
+        navigate(to, { replace: true });
+      } catch (err) {
+        setError(errorMessage(err));
       }
     })();
-  }, [search]);
+  }, [params, navigate, reload]);
 
   return (
-    <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: '1.5rem' }}>
-      <Card>
-        <div style={{ maxWidth: '460px', display: 'grid', gap: '1rem' }}>
-          <h1 style={{ margin: 0 }}>AuthHub Callback</h1>
-          <p style={{ margin: 0, color: status === 'error' ? 'var(--vk-danger)' : 'var(--vk-text-muted)' }}>{message}</p>
-          {status === 'error' ? <Button onClick={() => window.location.assign('/login')}>Back to login</Button> : null}
-        </div>
+    <div className="center-page">
+      <Card className="auth-card stack">
+        {error ? (
+          <>
+            <h1 className="t-title">Sign-in didn't finish</h1>
+            <ErrorBanner message={error} />
+            <Link to="/login">Back to sign in</Link>
+          </>
+        ) : (
+          <Spinner label="Signing you in" />
+        )}
       </Card>
     </div>
   );

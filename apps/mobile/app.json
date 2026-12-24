@@ -3,6 +3,13 @@
     "name": "VaultKit",
     "slug": "vaultkit",
     "scheme": "vaultkit",
-    "platforms": ["ios", "android", "web"]
+    "version": "0.2.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android", "web"],
+    "ios": { "supportsTablet": true, "bundleIdentifier": "app.vaultkit.mobile" },
+    "android": { "package": "app.vaultkit.mobile" },
+    "web": { "bundler": "metro", "output": "single", "name": "VaultKit" },
+    "plugins": ["expo-secure-store", "expo-font"]
   }
 }

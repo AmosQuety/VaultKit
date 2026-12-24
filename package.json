@@ -1,24 +1,24 @@
 {
   "name": "vaultkit",
   "private": true,
-  "version": "0.1.0",
-  "workspaces": [
-    "apps/*",
-    "packages/*",
-    "services/*"
-  ],
+  "version": "0.2.0",
+  "packageManager": "pnpm@10.28.0",
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "lint": "turbo run lint",
-    "test": "turbo run test"
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "turbo run typecheck"
   },
   "devDependencies": {
-    "turbo": "^1.6.0",
-    "typescript": "^5.0.0",
-    "pnpm": "^8.0.0"
-  }
-  ,"pnpm.overrides": {
-    "zod": "4.4.3"
+    "turbo": "^2.3.0",
+    "typescript": "^5.6.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp",
+      "msgpackr-extract"
+    ]
   }
 }

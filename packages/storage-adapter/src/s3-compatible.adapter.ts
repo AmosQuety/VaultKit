@@ -94,14 +94,14 @@ export class S3CompatibleStorageAdapter implements StorageAdapter {
     const { origin, pathname, host } = this.getUrlParts(key);
     const canonicalUri = encodePath(pathname);
     const credentialScope = `${dateStamp}/${this.opts.region}/${this.opts.service}/aws4_request`;
-    const headers: HeaderMap = {
-      host,
-      'x-amz-date': amzDate,
-      ...extraHeaders
-    };
+    // Query-string (pre-signed) URLs are opened by browsers that send no x-amz-* headers,
+    // so only `host` may be signed for them.
+    const headers: HeaderMap = expiresSeconds
+      ? { host }
+      : { host, 'x-amz-date': amzDate, ...extraHeaders };
 
     const payloadHash = extraHeaders['x-amz-content-sha256'] ?? 'UNSIGNED-PAYLOAD';
-    headers['x-amz-content-sha256'] = payloadHash;
+    if (!expiresSeconds) headers['x-amz-content-sha256'] = payloadHash;
 
     const { canonicalHeaders, signedHeaders } = buildCanonicalHeaders(headers);
     const canonicalQuery = expiresSeconds
@@ -201,7 +201,7 @@ export class S3CompatibleStorageAdapter implements StorageAdapter {
   }
 
   async move(fromKey: string, toKey: string): Promise<void> {
-    const copySource = `/${this.opts.bucket}/${fromKey.replace(/^\/+/, '')}`;
+    const copySource = encodePath(`/${this.opts.bucket}/${fromKey.replace(/^\/+/, '')}`);
     const { url, headers } = this.signRequest('PUT', toKey, {
       'x-amz-copy-source': copySource,
       'x-amz-content-sha256': 'UNSIGNED-PAYLOAD'
@@ -224,4 +224,52 @@ export class S3CompatibleStorageAdapter implements StorageAdapter {
     const response = await fetch(url, { method: 'HEAD', headers });
     return response.ok;
   }
+
+  async list(prefix: string): Promise<string[]> {
+    const keys: string[] = [];
+    let token: string | undefined;
+    do {
+      const query: Record<string, string> = { 'list-type': '2', prefix: prefix.replace(/^\/+/, '') };
+      if (token) query['continuation-token'] = token;
+      const { url, headers } = this.signBucketRequest('GET', query);
+      const response = await fetch(url, { method: 'GET', headers });
+      if (!response.ok) throw new Error(`S3-compatible list failed with status ${response.status}`);
+      const xml = await response.text();
+      for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) keys.push(decodeXml(m[1]));
+      const next = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml);
+      token = next ? decodeXml(next[1]) : undefined;
+    } while (token);
+    return keys;
+  }
+
+  /** Signs a request against the bucket itself (no object key), used for listing. */
+  private signBucketRequest(method: string, query: Record<string, string>): { url: string; headers: HeaderMap } {
+    const now = new Date();
+    const amzDate = toAmzDate(now);
+    const dateStamp = toDateStamp(now);
+    const origin = this.opts.forcePathStyle ? this.endpoint.origin : `${this.endpoint.protocol}//${this.opts.bucket}.${this.endpoint.host}`;
+    const host = this.opts.forcePathStyle ? this.endpoint.host : `${this.opts.bucket}.${this.endpoint.host}`;
+    const canonicalUri = this.opts.forcePathStyle ? `/${encodeURIComponent(this.opts.bucket)}` : '/';
+    const canonicalQuery = Object.keys(query)
+      .sort()
+      .map((k) => `${rfc3986(k)}=${rfc3986(query[k])}`)
+      .join('&');
+    const headers: HeaderMap = { host, 'x-amz-date': amzDate, 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' };
+    const { canonicalHeaders, signedHeaders } = buildCanonicalHeaders(headers);
+    const credentialScope = `${dateStamp}/${this.opts.region}/${this.opts.service}/aws4_request`;
+    const canonicalRequest = [method, canonicalUri, canonicalQuery, canonicalHeaders, signedHeaders, 'UNSIGNED-PAYLOAD'].join('\n');
+    const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, sha256Hex(canonicalRequest)].join('\n');
+    const signingKey = getSigningKey(this.opts.secretAccessKey, dateStamp, this.opts.region, this.opts.service);
+    const signature = createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+    headers.authorization = `AWS4-HMAC-SHA256 Credential=${this.opts.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    return { url: `${origin}${canonicalUri}?${canonicalQuery}`, headers };
+  }
+}
+
+function rfc3986(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function decodeXml(value: string): string {
+  return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }

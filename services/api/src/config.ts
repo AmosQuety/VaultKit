@@ -1,58 +1,127 @@
-import dotenv from 'dotenv';
 import path from 'path';
+import dotenv from 'dotenv';
 
-dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+/** Loads the single root `.env` (README: "Use the root .env file for local development"). */
+/** services/api/src (or dist) -> repo root. */
+const REPO_ROOT = path.resolve(__dirname, '../../..');
 
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`${name} must be set`);
-  }
-  return value;
+export function loadEnvFile() {
+  const candidates = [path.resolve(process.cwd(), '.env'), path.resolve(process.cwd(), '../../.env'), path.resolve(__dirname, '../../../.env')];
+  for (const file of candidates) dotenv.config({ path: file });
 }
 
-export const config = {
-  nodeEnv: process.env.NODE_ENV ?? 'development',
-  port: Number(process.env.PORT ?? 3001),
-  apiBaseUrl: process.env.API_BASE_URL ?? 'http://localhost:3001',
-  
-  // Database & Redis
-  databaseUrl: required('DATABASE_URL'),
-  redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
-  
-  // AuthHub
-  authhubBaseUrl: process.env.AUTHHUB_BASE_URL ?? required('AUTHHUB_URL'),
-  authhubJwksUrl: required('AUTHHUB_JWKS_URL'),
-  authhubDeveloperAccessToken: process.env.AUTHHUB_DEVELOPER_ACCESS_TOKEN ?? process.env.AUTHHUB_ADMIN_TOKEN ?? '',
-  authhubAdminToken: process.env.AUTHHUB_ADMIN_TOKEN ?? '',
-  authhubDashboardClientId: process.env.AUTHHUB_DASHBOARD_CLIENT_ID ?? '',
-  authhubDashboardClientSecret: process.env.AUTHHUB_DASHBOARD_CLIENT_SECRET ?? '',
-  
-  // Web Application
-  webAppUrl: process.env.WEB_APP_URL ?? 'http://localhost:5173',
-  
-  // Storage Provider: r2 | s3 | local
-  storageProvider: process.env.STORAGE_PROVIDER ?? 'local',
-  
-  // Cloudflare R2 Options
-  r2AccountId: process.env.R2_ACCOUNT_ID ?? '',
-  r2AccessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
-  r2AccessKeySecret: process.env.R2_ACCESS_KEY_SECRET ?? '',
-  r2Bucket: process.env.R2_BUCKET ?? '',
-  r2PublicUrl: process.env.R2_PUBLIC_URL ?? '',
+export interface AppConfig {
+  nodeEnv: string;
+  port: number;
+  apiBaseUrl: string;
+  webAppUrl: string;
+  /** Extra origins allowed by CORS, e.g. an Expo web dev server. */
+  corsOrigins: string[];
+  publicShareBaseUrl: string;
+  mobileRedirectUri: string;
+  databaseUrl: string;
+  redisUrl: string | null;
+  authhub: {
+    baseUrl: string;
+    jwksUrl: string;
+    issuer: string | null;
+    developerToken: string;
+    scopes: string;
+    verifyClientOnCreate: boolean;
+  };
+  encryptionKey: string | undefined;
+  storageSigningSecret: string;
+  storage: {
+    provider: string;
+    localDir: string;
+    r2: { accountId: string; accessKeyId: string; secretAccessKey: string; bucket: string; publicUrl: string };
+    s3: { endpoint: string; region: string; accessKeyId: string; secretAccessKey: string; bucket: string };
+  };
+  presignExpirySeconds: number;
+  rateLimitWindowSeconds: number;
+  allowWorkspaceCreation: boolean;
+  workspaceCreationToken: string;
+  expoPushAccessToken: string;
+}
 
-  // Backblaze B2 S3-compatible options
-  b2Endpoint: process.env.B2_ENDPOINT ?? process.env.BACKBLAZE_ENDPOINT ?? '',
-  b2Region: process.env.B2_REGION ?? process.env.BACKBLAZE_REGION ?? '',
-  b2AccessKeyId: process.env.B2_ACCESS_KEY_ID ?? process.env.BACKBLAZE_KEY_ID ?? '',
-  b2SecretAccessKey: process.env.B2_SECRET_ACCESS_KEY ?? process.env.BACKBLAZE_APPLICATION_KEY ?? '',
-  b2Bucket: process.env.B2_BUCKET ?? process.env.BACKBLAZE_BUCKET ?? '',
-  b2PublicUrl: process.env.B2_PUBLIC_URL ?? process.env.BACKBLAZE_PUBLIC_URL ?? '',
-  
-  // Local Storage Options
-  localStorageDir: process.env.LOCAL_STORAGE_DIR ?? './storage',
-  
-  // Rate Limiting
-  rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60000),
-  rateLimitMaxFree: Number(process.env.RATE_LIMIT_MAX_FREE ?? 60)
-};
+function list(v: string | undefined): string[] {
+  return (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function bool(v: string | undefined, fallback: boolean): boolean {
+  if (v === undefined || v === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
+}
+
+/**
+ * AuthHub's docs give its base URL with or without `/api/v1`. VaultKit always builds
+ * full paths like `/api/v1/oauth/token`, so the base is kept to the origin.
+ */
+export function authhubOrigin(raw: string): string {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return raw.replace(/\/api\/v1\/?$/, '').replace(/\/+$/, '');
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const nodeEnv = env.NODE_ENV ?? 'development';
+  const production = nodeEnv === 'production';
+  const apiBaseUrl = (env.API_BASE_URL ?? `http://localhost:${env.PORT ?? 3001}`).replace(/\/+$/, '');
+  const webAppUrl = (env.WEB_APP_URL ?? 'http://localhost:5173').replace(/\/+$/, '');
+  const authhubBase = env.AUTHHUB_BASE_URL ?? env.AUTHHUB_URL ?? 'https://authhub-npym.onrender.com/api/v1';
+  const origin = authhubOrigin(authhubBase);
+
+  const databaseUrl = env.DATABASE_URL ?? '';
+  if (!databaseUrl && production) throw new Error('DATABASE_URL must be set');
+  const encryptionKey = env.ENCRYPTION_KEY || env.VAULTKIT_ENCRYPTION_KEY || undefined;
+  if (!encryptionKey && production) throw new Error('ENCRYPTION_KEY must be set in production (openssl rand -hex 32)');
+  const storageSigningSecret = env.STORAGE_SIGNING_SECRET || encryptionKey || 'dev-only-storage-signing-secret';
+
+  return {
+    nodeEnv,
+    port: Number(env.PORT ?? 3001),
+    apiBaseUrl,
+    webAppUrl,
+    corsOrigins: [webAppUrl, ...list(env.CORS_ORIGINS)],
+    publicShareBaseUrl: (env.PUBLIC_SHARE_BASE_URL || webAppUrl).replace(/\/+$/, ''),
+    mobileRedirectUri: env.MOBILE_REDIRECT_URI ?? 'vaultkit://auth/callback',
+    databaseUrl,
+    redisUrl: env.REDIS_URL || null,
+    authhub: {
+      baseUrl: origin,
+      jwksUrl: env.AUTHHUB_JWKS_URL || `${origin}/api/v1/oidc/.well-known/jwks.json`,
+      issuer: env.AUTHHUB_ISSUER || null,
+      developerToken: env.AUTHHUB_DEVELOPER_ACCESS_TOKEN || env.AUTHHUB_ADMIN_TOKEN || '',
+      scopes: env.AUTHHUB_SCOPES || 'openid profile email files:read files:upload files:delete workspace:manage',
+      verifyClientOnCreate: bool(env.AUTHHUB_VERIFY_CLIENT_ON_CREATE, true)
+    },
+    encryptionKey,
+    storageSigningSecret,
+    storage: {
+      provider: (env.STORAGE_PROVIDER ?? 'local').toLowerCase(),
+      // One folder for the API and the workers: relative paths count from the repo root.
+      localDir: path.resolve(REPO_ROOT, env.LOCAL_STORAGE_DIR || 'storage'),
+      r2: {
+        accountId: env.R2_ACCOUNT_ID ?? '',
+        accessKeyId: env.R2_ACCESS_KEY_ID ?? '',
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY ?? env.R2_ACCESS_KEY_SECRET ?? '',
+        bucket: env.R2_BUCKET ?? env.R2_BUCKET_NAME ?? '',
+        publicUrl: env.R2_PUBLIC_URL ?? ''
+      },
+      s3: {
+        endpoint: env.S3_ENDPOINT ?? env.B2_ENDPOINT ?? env.BACKBLAZE_ENDPOINT ?? '',
+        region: env.S3_REGION ?? env.B2_REGION ?? env.BACKBLAZE_REGION ?? 'us-east-1',
+        accessKeyId: env.S3_ACCESS_KEY_ID ?? env.B2_ACCESS_KEY_ID ?? env.BACKBLAZE_KEY_ID ?? '',
+        secretAccessKey: env.S3_SECRET_ACCESS_KEY ?? env.B2_SECRET_ACCESS_KEY ?? env.BACKBLAZE_APPLICATION_KEY ?? '',
+        bucket: env.S3_BUCKET ?? env.B2_BUCKET ?? env.BACKBLAZE_BUCKET ?? ''
+      }
+    },
+    presignExpirySeconds: Math.min(Number(env.PRESIGN_EXPIRY_SECONDS ?? 3600), 3600),
+    rateLimitWindowSeconds: Math.max(1, Math.round(Number(env.RATE_LIMIT_WINDOW_MS ?? 60000) / 1000)),
+    allowWorkspaceCreation: bool(env.ALLOW_WORKSPACE_CREATION, true),
+    workspaceCreationToken: env.WORKSPACE_CREATION_TOKEN ?? '',
+    expoPushAccessToken: env.EXPO_PUSH_ACCESS_TOKEN ?? ''
+  };
+}

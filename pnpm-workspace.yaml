@@ -2,7 +2,7 @@ packages:
   - "apps/*"
   - "packages/*"
   - "services/*"
-allowBuilds:
-  esbuild: true
-  msgpackr-extract: true
-  sharp: true
+onlyBuiltDependencies:
+  - esbuild
+  - sharp
+  - msgpackr-extract

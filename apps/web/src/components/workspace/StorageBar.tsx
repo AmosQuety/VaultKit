@@ -1,14 +1,19 @@
+import { bytes } from '../../lib/format';
+
+/** Solid fill: accent normally, warning from 80%, danger from 95% (design system). */
 export function StorageBar({ used, quota }: { used: number; quota: number }) {
-  const percent = Math.min(100, Math.round((used / quota) * 100));
-  const color = percent >= 95 ? '#cf5a52' : percent >= 80 ? '#e0b15e' : 'var(--vk-accent)';
+  const pct = quota > 0 ? Math.min(100, (used / quota) * 100) : 0;
+  const color = pct >= 95 ? 'var(--vk-danger)' : pct >= 80 ? 'var(--vk-warning)' : 'var(--vk-accent)';
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontFamily: 'var(--vk-mono)' }}>
-        <span>Storage</span>
-        <span>{percent}%</span>
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row-between">
+        <span className="t-label">Storage</span>
+        <span className="t-mono-sm">
+          {bytes(used)} of {bytes(quota)}
+        </span>
       </div>
-      <div style={{ height: '10px', borderRadius: '999px', border: '0.5px solid var(--vk-border)', overflow: 'hidden' }}>
-        <div style={{ width: `${percent}%`, height: '100%', background: color }} />
+      <div className="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Storage used">
+        <span style={{ width: `${pct}%`, background: color }} />
       </div>
     </div>
   );

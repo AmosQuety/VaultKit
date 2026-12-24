@@ -1,224 +1,155 @@
-import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { z } from '../../lib/zod';
-import { authMiddleware, requireRole, requireScope } from '../../middleware/auth.middleware';
-import { validateBody } from '../../middleware/validate.middleware';
-import { createWorkspace, getWorkspace } from './workspace.service';
-import { inviteMember, changeMemberRole, removeMember } from './members.service';
-import type { CreateWorkspaceInput } from '@vaultkit/shared';
+import type { FastifyInstance } from 'fastify';
+import { and, asc, eq, gt, isNull } from 'drizzle-orm';
+import { z } from 'zod';
+import type { AppDeps } from '../../deps';
+import { workspace_invites, workspace_members, workspaces } from '../../db/schema';
+import { AppError, badRequest, forbidden, notFound } from '../../lib/errors';
+import { headerValue, ok } from '../../lib/http';
+import { safeEqual } from '../../lib/crypto';
+import { protect } from '../../middleware';
+import { assertSameWorkspace, parse, requireAuth } from '../../middleware/auth.exports';
+import { ipRateLimit } from '../../middleware/rateLimit';
+import { changeMemberRole, createWorkspace, getWorkspaceDetail, inviteMember, removeMember } from './service';
 
-const createWorkspaceSchema = z.object({
-  name: z.string().min(2),
-  slug: z.string().regex(/^[a-z0-9-]+$/),
+const slug = z
+  .string()
+  .min(3)
+  .max(60)
+  .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, 'Use lowercase letters, numbers and dashes');
+const role = z.enum(['admin', 'editor', 'viewer']);
+
+const createSchema = z.object({
+  name: z.string().trim().min(2).max(255),
+  slug,
   email: z.string().email(),
-  password: z.string().min(6),
-  authhub_client_id: z.string().min(1),
-  authhub_tenant_id: z.string().min(1),
-  authhub_client_secret: z.string().min(1)
+  password: z.string().min(8).max(200),
+  display_name: z.string().trim().min(1).max(255).optional(),
+  authhub_tenant_id: z.string().min(1).max(255),
+  authhub_client_id: z.string().min(1).max(255),
+  authhub_client_secret: z.string().min(1).max(500)
 });
+const updateSchema = z.object({ name: z.string().trim().min(2).max(255).optional(), logo_url: z.string().url().max(2000).nullable().optional() });
+const inviteSchema = z.object({ email: z.string().email(), role });
+const roleSchema = z.object({ role });
+const deleteSchema = z.object({ confirm_slug: z.string() });
 
-const inviteMemberSchema = z.object({
-  email: z.string().email(),
-  role: z.enum(['admin', 'editor', 'viewer'])
-});
+function memberDto(m: typeof workspace_members.$inferSelect) {
+  return {
+    id: m.id,
+    email: m.email,
+    display_name: m.display_name,
+    avatar_url: m.avatar_url,
+    role: m.role,
+    joined_at: m.joined_at?.toISOString() ?? null,
+    created_at: m.created_at.toISOString()
+  };
+}
 
-const updateMemberSchema = z.object({
-  role: z.enum(['admin', 'editor', 'viewer'])
-});
+export async function workspaceRoutes(app: FastifyInstance, deps: AppDeps) {
+  const { db, config } = deps;
 
-export async function workspaceRoutes(app: FastifyInstance) {
-  // POST /workspaces (Public registration)
-  app.post<{ Body: CreateWorkspaceInput }>('/workspaces', {
-    preHandler: [validateBody(createWorkspaceSchema)]
-  }, async (request, reply: FastifyReply) => {
-    const body = request.body as CreateWorkspaceInput;
-    const {
-      name,
-      slug,
-      email,
-      password,
-      authhub_client_id,
-      authhub_tenant_id,
-      authhub_client_secret
-    } = body;
-
-    try {
-      const result = await createWorkspace({
-        name,
-        slug,
-        email,
-        password,
-        authhub_client_id,
-        authhub_tenant_id,
-        authhub_client_secret
-      });
-      reply.status(201).send({
-        success: true,
-        data: result
-      });
-    } catch (err: any) {
-      reply.status(400).send({
-        success: false,
-        error: {
-          code: 'REGISTRATION_FAILED',
-          message: err.message || 'Workspace creation failed',
-          status: 400
-        }
-      });
+  /** POST /workspaces — create a workspace from an AuthHub tenant made in the AuthHub dashboard. */
+  app.post('/workspaces', { config: { idempotent: false }, preHandler: ipRateLimit(deps, 'create-workspace', 10) }, async (request, reply) => {
+    if (!config.allowWorkspaceCreation) throw forbidden('Workspace sign-up is turned off on this server');
+    if (config.workspaceCreationToken) {
+      const given = headerValue(request, 'x-workspace-creation-token') ?? '';
+      if (!safeEqual(given, config.workspaceCreationToken)) throw forbidden('A valid X-Workspace-Creation-Token header is required');
     }
+    const body = parse(createSchema, request.body);
+    const result = await createWorkspace(deps, body);
+    return reply.status(201).send(ok(result));
   });
 
-  // GET /workspaces/:id
-  app.get<{ Params: { id: string } }>('/workspaces/:id', {
-    preHandler: [authMiddleware, requireScope('files:read')]
-  }, async (request, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-
-    // Verify requesting user is scoped to this workspace
-    if (request.auth?.workspace.id !== id) {
-      reply.status(403).send({
-        success: false,
-        error: {
-          code: 'INSUFFICIENT_PERMISSION',
-          message: 'Access denied: not scoped to requested workspace',
-          status: 403
-        }
-      });
-      return;
-    }
-
-    try {
-      const workspace = await getWorkspace(id);
-      if (!workspace) {
-        reply.status(404).send({
-          success: false,
-          error: { code: 'RESOURCE_NOT_FOUND', message: 'Workspace not found', status: 404 }
-        });
-        return;
-      }
-
-      reply.status(200).send({
-        success: true,
-        data: workspace
-      });
-    } catch (err: any) {
-      reply.status(500).send({
-        success: false,
-        error: { code: 'INTERNAL_ERROR', message: err.message || 'Failed to fetch workspace details', status: 500 }
-      });
-    }
+  app.get('/workspaces/current', { preHandler: protect(deps) }, async (request) => {
+    const auth = requireAuth(request);
+    return ok(await getWorkspaceDetail(deps, auth.workspace.id));
   });
 
-  // POST /workspaces/:id/members/invite
-  app.post<{ Params: { id: string }; Body: any }>('/workspaces/:id/members/invite', {
-    preHandler: [authMiddleware, requireScope('workspace:manage'), requireRole('admin'), validateBody(inviteMemberSchema)]
-  }, async (request, reply: FastifyReply) => {
-    const { id: workspaceId } = request.params as any;
-    const { email, role } = request.body as any;
-    const adminId = request.auth!.member.id;
-
-    if (request.auth?.workspace.id !== workspaceId) {
-      reply.status(403).send({
-        success: false,
-        error: { code: 'INSUFFICIENT_PERMISSION', message: 'Not authorized for this workspace', status: 403 }
-      });
-      return;
-    }
-
-    try {
-      const member = await inviteMember({
-        workspaceId,
-        email,
-        role,
-        invitedBy: adminId
-      });
-
-      reply.status(200).send({
-        success: true,
-        data: member
-      });
-    } catch (err: any) {
-      reply.status(400).send({
-        success: false,
-        error: {
-          code: 'INVITE_FAILED',
-          message: err.message || 'Failed to invite member',
-          status: 400
-        }
-      });
-    }
+  app.get<{ Params: { id: string } }>('/workspaces/:id', { preHandler: protect(deps, { scope: 'files:read' }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    return ok(await getWorkspaceDetail(deps, request.params.id));
   });
 
-  // PATCH /workspaces/:id/members/:memberId
-  app.patch<{ Params: { id: string; memberId: string }; Body: any }>('/workspaces/:id/members/:memberId', {
-    preHandler: [authMiddleware, requireScope('workspace:manage'), requireRole('admin'), validateBody(updateMemberSchema)]
-  }, async (request, reply: FastifyReply) => {
-    const { id: workspaceId, memberId } = request.params as any;
-    const { role } = request.body as any;
-
-    if (request.auth?.workspace.id !== workspaceId) {
-      reply.status(403).send({
-        success: false,
-        error: { code: 'INSUFFICIENT_PERMISSION', message: 'Not authorized for this workspace', status: 403 }
-      });
-      return;
-    }
-
-    try {
-      const member = await changeMemberRole({
-        workspaceId,
-        memberId,
-        newRole: role
-      });
-
-      reply.status(200).send({
-        success: true,
-        data: member
-      });
-    } catch (err: any) {
-      reply.status(400).send({
-        success: false,
-        error: {
-          code: 'UPDATE_FAILED',
-          message: err.message || 'Failed to update member role',
-          status: 400
-        }
-      });
-    }
+  app.patch<{ Params: { id: string } }>('/workspaces/:id', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const body = parse(updateSchema, request.body);
+    if (Object.keys(body).length === 0) throw badRequest('Nothing to update');
+    await db.update(workspaces).set({ ...body, updated_at: new Date() }).where(eq(workspaces.id, auth.workspace.id));
+    return ok(await getWorkspaceDetail(deps, auth.workspace.id));
   });
 
-  // DELETE /workspaces/:id/members/:memberId
-  app.delete<{ Params: { id: string; memberId: string } }>('/workspaces/:id/members/:memberId', {
-    preHandler: [authMiddleware, requireScope('workspace:manage'), requireRole('admin')]
-  }, async (request, reply: FastifyReply) => {
-    const { id: workspaceId, memberId } = request.params as any;
+  /** Danger zone: soft-deletes the workspace. The caller must type the slug to confirm. */
+  app.delete<{ Params: { id: string } }>('/workspaces/:id', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const body = parse(deleteSchema, request.body ?? {});
+    if (body.confirm_slug !== auth.workspace.slug) throw badRequest('confirm_slug must match the workspace slug');
+    await db.update(workspaces).set({ deleted_at: new Date(), updated_at: new Date() }).where(eq(workspaces.id, auth.workspace.id));
+    return ok({ id: auth.workspace.id, deleted: true });
+  });
 
-    if (request.auth?.workspace.id !== workspaceId) {
-      reply.status(403).send({
-        success: false,
-        error: { code: 'INSUFFICIENT_PERMISSION', message: 'Not authorized for this workspace', status: 403 }
-      });
-      return;
-    }
+  app.get<{ Params: { id: string } }>('/workspaces/:id/members', { preHandler: protect(deps, { scope: 'files:read' }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const rows = await db
+      .select()
+      .from(workspace_members)
+      .where(and(eq(workspace_members.workspace_id, auth.workspace.id), isNull(workspace_members.deleted_at)))
+      .orderBy(asc(workspace_members.created_at));
+    return ok(rows.map(memberDto));
+  });
 
-    try {
-      const member = await removeMember({
-        workspaceId,
-        memberId
-      });
+  app.post<{ Params: { id: string } }>('/workspaces/:id/members/invite', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const body = parse(inviteSchema, request.body);
+    return ok(await inviteMember(deps, auth.workspace, { email: body.email, role: body.role, invitedBy: auth.member.id }));
+  });
 
-      reply.status(200).send({
-        success: true,
-        data: member
-      });
-    } catch (err: any) {
-      reply.status(400).send({
-        success: false,
-        error: {
-          code: 'DELETE_FAILED',
-          message: err.message || 'Failed to remove member',
-          status: 400
-        }
-      });
-    }
+  app.get<{ Params: { id: string } }>('/workspaces/:id/invites', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const rows = await db
+      .select()
+      .from(workspace_invites)
+      .where(
+        and(
+          eq(workspace_invites.workspace_id, auth.workspace.id),
+          isNull(workspace_invites.accepted_at),
+          isNull(workspace_invites.revoked_at),
+          gt(workspace_invites.expires_at, new Date())
+        )
+      )
+      .orderBy(asc(workspace_invites.created_at));
+    return ok(rows.map((i) => ({ id: i.id, email: i.email, role: i.role, expires_at: i.expires_at.toISOString(), created_at: i.created_at.toISOString() })));
+  });
+
+  app.delete<{ Params: { id: string; inviteId: string } }>('/workspaces/:id/invites/:inviteId', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const rows = await db
+      .update(workspace_invites)
+      .set({ revoked_at: new Date() })
+      .where(and(eq(workspace_invites.id, request.params.inviteId), eq(workspace_invites.workspace_id, auth.workspace.id), isNull(workspace_invites.accepted_at)))
+      .returning();
+    if (!rows[0]) throw notFound('Invite');
+    return ok({ id: rows[0].id, revoked: true });
+  });
+
+  app.patch<{ Params: { id: string; memberId: string } }>('/workspaces/:id/members/:memberId', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    const body = parse(roleSchema, request.body);
+    return ok(memberDto(await changeMemberRole(deps, auth.workspace.id, request.params.memberId, body.role)));
+  });
+
+  app.delete<{ Params: { id: string; memberId: string } }>('/workspaces/:id/members/:memberId', { preHandler: protect(deps, { scope: 'workspace:manage', roles: ['admin'] }) }, async (request) => {
+    const auth = requireAuth(request);
+    assertSameWorkspace(auth, request.params.id);
+    if (request.params.memberId === auth.member.id) throw new AppError(409, 'CONFLICT', 'Ask another admin to remove you');
+    const removed = await removeMember(deps, auth.workspace.id, request.params.memberId);
+    return ok({ id: removed.id, removed: true });
   });
 }

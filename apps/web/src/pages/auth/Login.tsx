@@ -1,55 +1,74 @@
-import { useState } from 'react';
-import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
-import { Input } from '../../components/ui/Input';
-
-function getApiBaseUrl(): string {
-  const env = import.meta as ImportMeta & { env: { VITE_API_BASE_URL?: string } };
-  return env.env.VITE_API_BASE_URL ?? 'http://localhost:3001/api/v1';
-}
-
-function getWorkspaceSlugFromLocation(): string {
-  const params = new URLSearchParams(window.location.search);
-  return params.get('workspace') ?? sessionStorage.getItem('vaultkit:last-workspace-slug') ?? '';
-}
+import { useEffect, useState } from 'react';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { API_BASE, publicApi, errorMessage } from '../../lib/api';
+import { LAST_WORKSPACE_KEY, useSession } from '../../lib/session';
+import { Button, Card, ErrorBanner, Field, Input } from '../../components/ui';
 
 export function LoginPage() {
-  const [workspaceSlug, setWorkspaceSlug] = useState(getWorkspaceSlugFromLocation());
-  const [error, setError] = useState('');
+  const [params] = useSearchParams();
+  const { session } = useSession();
+  const [slug, setSlug] = useState(params.get('workspace') ?? localStorage.getItem(LAST_WORKSPACE_KEY) ?? '');
+  const [name, setName] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const returnTo = params.get('return_to') ?? '/';
 
-  const startLogin = () => {
-    const slug = workspaceSlug.trim();
-    if (!slug) {
-      setError('Enter a workspace slug to continue.');
-      return;
+  useEffect(() => {
+    setName(null);
+    const s = slug.trim().toLowerCase();
+    if (s.length < 3) return;
+    const t = setTimeout(() => {
+      publicApi<{ name: string }>(`/auth/workspaces/${encodeURIComponent(s)}`)
+        .then((w) => setName(w.name))
+        .catch(() => setName(null));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [slug]);
+
+  if (session) return <Navigate to={returnTo} replace />;
+
+  async function start() {
+    const s = slug.trim().toLowerCase();
+    if (!s) return setError('Enter your workspace name to continue.');
+    setBusy(true);
+    setError(null);
+    try {
+      await publicApi(`/auth/workspaces/${encodeURIComponent(s)}`);
+      localStorage.setItem(LAST_WORKSPACE_KEY, s);
+      window.location.assign(`${API_BASE}/auth/login?workspace=${encodeURIComponent(s)}&return_to=${encodeURIComponent(returnTo)}`);
+    } catch (err) {
+      setError(errorMessage(err) === 'Workspace not found' ? `There is no workspace called "${s}".` : errorMessage(err));
+      setBusy(false);
     }
-
-    sessionStorage.setItem('vaultkit:last-workspace-slug', slug);
-    window.location.href = `${getApiBaseUrl()}/auth/login?workspace=${encodeURIComponent(slug)}`;
-  };
+  }
 
   return (
-    <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: '1.5rem' }}>
-      <Card>
-        <div style={{ maxWidth: '420px', display: 'grid', gap: '1rem' }}>
-          <h1 style={{ margin: 0 }}>VaultKit</h1>
-          <p style={{ margin: 0, color: 'var(--vk-text-muted)' }}>Sign in through AuthHub to continue.</p>
-          <div style={{ display: 'grid', gap: '0.65rem' }}>
-            <label style={{ display: 'grid', gap: '0.35rem', color: 'var(--vk-text-muted)', fontSize: '0.9rem' }}>
-              Workspace slug
-              <Input
-                value={workspaceSlug}
-                placeholder="agency-alpha"
-                onChange={(value) => {
-                  setWorkspaceSlug(value);
-                  setError('');
-                }}
-              />
-            </label>
-            {error ? <p style={{ margin: 0, color: 'var(--vk-danger)', fontSize: '0.9rem' }}>{error}</p> : null}
-            <Button onClick={startLogin}>Continue with AuthHub</Button>
-          </div>
+    <div className="center-page">
+      <Card className="auth-card stack">
+        <div>
+          <h1 className="t-display">VaultKit</h1>
+          <p className="muted" style={{ margin: '4px 0 0' }}>
+            Sign in to your team's workspace.
+          </p>
         </div>
+        <ErrorBanner message={error ?? (params.get('error') ? params.get('error') : null)} />
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void start();
+          }}
+        >
+          <Field label="Workspace" hint={name ? `Signing in to ${name}` : 'The short name in your workspace address, like agency-alpha'}>
+            <Input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="agency-alpha" autoFocus autoCapitalize="none" autoComplete="organization" />
+          </Field>
+          <Button type="submit" loading={busy}>
+            Continue with AuthHub
+          </Button>
+        </form>
+        <p className="t-small">
+          New team? <Link to="/signup">Create a workspace</Link>
+        </p>
       </Card>
     </div>
   );

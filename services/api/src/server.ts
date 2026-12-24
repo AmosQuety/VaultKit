@@ -1,45 +1,61 @@
-import Fastify from 'fastify';
-// Global safety nets: log unhandled errors to avoid the dev server exiting when
-// external services (like Redis) are flaky during local E2E runs.
-process.on('uncaughtException', (err) => {
-  // eslint-disable-next-line no-console
-  console.error('Uncaught exception (logged):', err && err.stack ? err.stack : err);
-});
-process.on('unhandledRejection', (reason) => {
-  // eslint-disable-next-line no-console
-  console.error('Unhandled promise rejection (logged):', reason);
-});
-import cors from '@fastify/cors';
-import helmet from '@fastify/helmet';
-import { registerApp } from './app';
-import { config } from './config';
-import { idempotencyOnSend, idempotencyPreHandler } from './middleware/idempotency.middleware';
-import { rateLimitMiddleware } from './middleware/rateLimit.middleware';
+import { createStorageAdapter } from '@vaultkit/storage-adapter';
+import { buildApp } from './app';
+import { loadConfig, loadEnvFile } from './config';
+import { createDb } from './db/client';
+import { MemoryKV, RedisKV } from './lib/kv';
+import { createBullQueue, InMemoryQueue } from './lib/queue';
+import { createSecretBox } from './lib/crypto';
+import { createJwksVerifier } from './auth/tokens';
+import { createAuthHubClient } from './modules/auth/authhub.client';
+import { createExpoNotifier } from './modules/notifications/notifier';
+import type { AppDeps } from './deps';
 
 async function main() {
-  const app = Fastify({ logger: true });
+  loadEnvFile();
+  const config = loadConfig();
+  if (!config.databaseUrl) throw new Error('DATABASE_URL must be set');
 
-  await app.register(cors, {
-    origin: [config.webAppUrl],
-    credentials: true
-  });
+  const { db, close } = createDb(config.databaseUrl);
+  if (!config.redisUrl && config.nodeEnv === 'production') throw new Error('REDIS_URL must be set in production');
+  const kv = config.redisUrl ? RedisKV.fromUrl(config.redisUrl) : new MemoryKV();
+  const queue = config.redisUrl ? createBullQueue(config.redisUrl) : new InMemoryQueue();
+  if (!config.redisUrl) console.warn('REDIS_URL is not set: using in-memory state and no processing queue (development only).');
 
-  await app.register(helmet, {
-    contentSecurityPolicy: false
-  });
+  const deps: AppDeps = {
+    config,
+    db,
+    kv,
+    queue,
+    storage: createStorageAdapter({
+      provider: config.storage.provider,
+      localDir: config.storage.localDir,
+      apiBaseUrl: config.apiBaseUrl,
+      signingSecret: config.storageSigningSecret,
+      r2: config.storage.r2,
+      s3: config.storage.s3
+    }),
+    verifyToken: createJwksVerifier({ jwksUrl: config.authhub.jwksUrl, issuer: config.authhub.issuer }),
+    authhub: createAuthHubClient(config.authhub.baseUrl),
+    secrets: createSecretBox(config.encryptionKey),
+    notifier: createExpoNotifier(config.expoPushAccessToken)
+  };
 
-  app.addHook('preHandler', idempotencyPreHandler);
-  app.addHook('preHandler', rateLimitMiddleware);
-  app.addHook('onSend', idempotencyOnSend);
-
-  await registerApp(app as unknown as Parameters<typeof registerApp>[0]);
-
-  app.get('/health', async () => ({ status: 'ok' }));
+  const app = await buildApp(deps);
+  const shutdown = async (signal: string) => {
+    app.log.info({ signal }, 'shutting down');
+    await app.close();
+    await queue.close();
+    await kv.close();
+    await close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 
   await app.listen({ port: config.port, host: '0.0.0.0' });
 }
 
-main().catch((error) => {
-  console.error(error);
+main().catch((err) => {
+  console.error(err);
   process.exit(1);
 });

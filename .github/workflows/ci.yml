@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vaultkit
+          POSTGRES_PASSWORD: vaultkit
+          POSTGRES_DB: vaultkit_e2e
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U vaultkit" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm --filter @vaultkit/mobile build:web
+      - name: End-to-end smoke test
+        run: scripts/e2e.sh
+        env:
+          DATABASE_URL: postgres://vaultkit:vaultkit@localhost:5432/vaultkit_e2e
+          REDIS_URL: redis://localhost:6379

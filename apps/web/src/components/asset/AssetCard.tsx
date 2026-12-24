@@ -1,21 +1,29 @@
-import { Badge } from '../ui/Badge';
-import { Card } from '../ui/Card';
+import { Link } from 'react-router-dom';
+import type { AssetListItem } from '@vaultkit/shared';
+import { Badge } from '../ui';
+import { Thumb } from './Thumb';
+import { bytes } from '../../lib/format';
 
-export interface AssetCardProps {
-  name: string;
-  blurHash?: string;
-  status?: string;
-}
-
-export function AssetCard({ name, blurHash, status = 'processing' }: AssetCardProps) {
+export function AssetCard({ asset, selected, onToggle }: { asset: AssetListItem; selected?: boolean; onToggle?: (id: string) => void }) {
   return (
-    <Card>
-      <div style={{ aspectRatio: '1 / 1', borderRadius: '14px', border: '0.5px solid var(--vk-border)', background: 'var(--vk-surface-2)' }} />
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.9rem' }}>
-        <strong>{name}</strong>
-        <Badge tone={status as never}>{status}</Badge>
-      </div>
-      <div style={{ fontFamily: 'var(--vk-mono)', color: 'var(--vk-text-muted)', marginTop: '0.35rem' }}>{blurHash ?? 'loading...'}</div>
-    </Card>
+    <div className={`asset-card ${selected ? 'selected' : ''}`}>
+      {onToggle ? (
+        <input className="asset-select" type="checkbox" checked={Boolean(selected)} onChange={() => onToggle(asset.id)} aria-label={`Select ${asset.name}`} />
+      ) : null}
+      <Link to={`/assets/${asset.id}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+        <Thumb blurHash={asset.blur_hash} src={asset.previews.md ?? asset.previews.sm} alt={asset.name} fileType={asset.file_type} extension={asset.extension} />
+        <div className="asset-info">
+          <div className="truncate" style={{ fontWeight: 500, fontSize: 12 }} title={asset.name}>
+            {asset.name}
+          </div>
+          <div className="row-between">
+            <span className="t-mono-sm">
+              {bytes(asset.size_bytes)} · v{asset.version_number}
+            </span>
+            {asset.status !== 'ready' ? <Badge status={asset.status} /> : <Badge status={asset.approval_status} />}
+          </div>
+        </div>
+      </Link>
+    </div>
   );
 }

@@ -1,31 +1,39 @@
 {
   "name": "@vaultkit/api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "main": "dist/index.js",
+  "main": "dist/server.js",
   "scripts": {
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
-    "build": "tsc -p tsconfig.json",
-    "migrate": "ts-node src/db/migrate.ts",
-    "seed": "ts-node src/seed/seed.ts",
-    "test": "node -r ts-node/register/transpile-only --test test/workspace-provisioning.test.js"
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\"",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts",
+    "db:generate": "drizzle-kit generate",
+    "migrate": "tsx src/db/migrate.ts",
+    "db:push": "drizzle-kit push",
+    "seed": "tsx src/seed/seed.ts",
+    "migrate:prod": "node dist/db/migrate.js"
   },
   "dependencies": {
-    "@fastify/cors": "^11.2.0",
-    "@fastify/helmet": "^13.0.0",
-    "bullmq": "^5.77.6",
-    "dotenv": "^16.0.0",
+    "@fastify/cors": "^11.0.0",
+    "@fastify/helmet": "^13.0.1",
+    "@vaultkit/shared": "workspace:*",
+    "@vaultkit/storage-adapter": "workspace:*",
+    "bullmq": "^5.34.0",
+    "dotenv": "^16.4.7",
     "drizzle-orm": "^0.45.2",
-    "fastify": "^5.0.0",
-    "ioredis": "^5.11.0",
-    "pg": "^8.0.0",
-    "zod": "^4.0.0"
+    "fastify": "^5.2.0",
+    "ioredis": "^5.4.2",
+    "pg": "^8.13.1",
+    "zod": "^4.1.0"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.31.10",
-    "ts-node": "^10.0.0",
-    "ts-node-dev": "^2.0.0",
-    "typescript": "^5.0.0",
-    "@types/pg": "^8.6.6"
+    "@electric-sql/pglite": "^0.2.15",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "drizzle-kit": "^0.31.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
   }
 }

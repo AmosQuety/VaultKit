@@ -3,15 +3,12 @@
   "compilerOptions": {
     "module": "CommonJS",
     "moduleResolution": "Node",
-    "rootDir": "src",
     "outDir": "dist",
+    "rootDir": ".",
     "types": ["node"],
-    "baseUrl": ".",
-    "paths": {
-      "@vaultkit/shared": ["../../packages/shared/dist"],
-      "@vaultkit/storage-adapter": ["../../packages/storage-adapter/dist"]
-    },
-    "skipLibCheck": true
+    "noEmit": true,
+    "declaration": false,
+    "isolatedModules": false
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "drizzle.config.ts"]
 }
